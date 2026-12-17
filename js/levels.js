@@ -218,6 +218,70 @@
     }
   ];
 
+  /* ---------- Natale: livelli attivi solo con il tema natalizio acceso ---------- */
+  if (window.MATITA_NATALE_ON) {
+    LEVELS.push(
+      {
+        id: 'albero',
+        name: 'Albero di Natale',
+        group: 'Natale',
+        difficulty: 'Tutti i livelli',
+        free: true,
+        hint: 'Prima la chioma a zig-zag, poi la stella e le palline: un pezzo alla volta.',
+        d: polyPath(starPoints(500, 130, 46, 20, 5), true) + ' ' +
+          polyPath([{ x: 500, y: 190 }, { x: 566, y: 300 }, { x: 528, y: 300 }, { x: 600, y: 410 }, { x: 552, y: 410 },
+            { x: 640, y: 530 }, { x: 360, y: 530 }, { x: 448, y: 410 }, { x: 400, y: 410 }, { x: 472, y: 300 },
+            { x: 434, y: 300 }], true) + ' ' +
+          polyPath([{ x: 465, y: 530 }, { x: 465, y: 615 }, { x: 535, y: 615 }, { x: 535, y: 530 }], false) + ' ' +
+          polyPath(circlePoints(500, 240, 14, 40), true) + ' ' +
+          polyPath(circlePoints(462, 385, 16, 40), true) + ' ' +
+          polyPath(circlePoints(542, 385, 16, 40), true) + ' ' +
+          polyPath(circlePoints(455, 475, 18, 40), true) + ' ' +
+          polyPath(circlePoints(545, 475, 18, 40), true)
+      },
+      {
+        id: 'pupazzo',
+        name: 'Pupazzo di neve',
+        group: 'Natale',
+        difficulty: 'Tutti i livelli',
+        free: true,
+        hint: 'Tre cerchi uno sopra l\'altro, poi cappello, sciarpa e braccia.',
+        d: polyPath(circlePoints(500, 560, 118, 110), true) + ' ' +
+          polyPath(circlePoints(500, 370, 82, 100), true) + ' ' +
+          polyPath(circlePoints(500, 235, 58, 90), true) + ' ' +
+          polyPath([{ x: 448, y: 178 }, { x: 552, y: 178 }], false) + ' ' +
+          polyPath([{ x: 470, y: 178 }, { x: 470, y: 112 }, { x: 530, y: 112 }, { x: 530, y: 178 }], true) + ' ' +
+          polyPath([{ x: 446, y: 290 }, { x: 500, y: 306 }, { x: 554, y: 290 }], false) + ' ' +
+          polyPath([{ x: 418, y: 360 }, { x: 322, y: 310 }], false) + ' ' +
+          polyPath([{ x: 582, y: 360 }, { x: 678, y: 310 }], false) + ' ' +
+          polyPath(circlePoints(500, 350, 9, 30), true) + ' ' +
+          polyPath(circlePoints(500, 380, 9, 30), true) + ' ' +
+          polyPath(circlePoints(500, 410, 9, 30), true)
+      },
+      {
+        id: 'cometa',
+        name: 'Cometa',
+        group: 'Natale',
+        difficulty: 'Tutti i livelli',
+        free: true,
+        hint: 'La stella ha cinque punte: le tre code vanno verso sinistra.',
+        d: polyPath(starPoints(650, 300, 150, 62, 5), true) + ' ' +
+          polyPath([{ x: 507, y: 254 }, { x: 390, y: 228 }, { x: 235, y: 196 }], false) + ' ' +
+          polyPath([{ x: 585, y: 319 }, { x: 430, y: 310 }, { x: 235, y: 322 }], false) + ' ' +
+          polyPath([{ x: 562, y: 420 }, { x: 450, y: 468 }, { x: 310, y: 536 }], false)
+      }
+    );
+    COURSES.push({
+      id: 'natale',
+      title: 'Natale',
+      difficulty: 'Tutti i livelli',
+      start: 'albero',
+      levels: ['albero', 'pupazzo', 'cometa'],
+      blurb: 'Albero, pupazzo di neve e cometa: i tre disegni delle feste, attivi solo durante il tema di Natale.',
+      learn: ['Forme simmetriche a colpo d\'occhio', 'Punte e curve senza staccare la mano']
+    });
+  }
+
   window.MATITA_LEVELS = LEVELS;
   window.MATITA_COURSES = COURSES;
   window.MATITA_LOGIC = { width: 1000, height: 750, center: ellipse };

@@ -28,6 +28,22 @@ Il collegamento usa WebRTC: la segnalazione passa dal cloud pubblico di PeerJS, 
 direttamente tra i due browser. Nessun tratto viene salvato su un server. Le reti che bloccano il
 P2P (alcune reti aziendali o mobili molto restrittive) possono impedire il collegamento.
 
+## Tema di Natale
+
+Dal **17 dicembre 2026 alle 18:00** fino alla fine del **31 dicembre 2026** (ora locale del
+dispositivo) il sito si veste a festa da solo, senza toccare i file:
+
+- palette verde pino, rosso e oro, ghirlanda di luci sotto l'header e neve animata su tutte le pagine;
+- musica di Natale sintetizzata (Jingle Bells) con pulsante **♪ Musica di Natale** in basso a destra
+  (parte al primo clic o tasto, si può spegnere e la scelta resta salvata);
+- **blocchi di Natale** nella home: tre disegni nuovi (Albero di Natale, Pupazzo di neve, Cometa)
+  sempre sbloccati e presenti anche nella tela condivisa, conto alla rovescia e biglietto di auguri
+  da scaricare in PNG;
+- striscia di auguri in alto con i giorni che mancano a Natale.
+
+Alla fine del 31 dicembre il tema si spegne da solo: la pagina si ricarica senza decorazioni, neve
+e musica. Per provarlo fuori orario: `?natale=1` lo forza, `?natale=0` lo spegne.
+
 ## Giocare in locale
 
 Apri `index.html` nel browser, oppure servi la cartella:
@@ -52,6 +68,8 @@ Il sito è statico e viene servito direttamente dal branch `main` (root della re
 | `index.html` | Landing e gioco guidato in solitaria |
 | `scegli/index.html` | Schermata «Come vuoi giocare?» con le due modalità |
 | `styles.css` | Stile, layout responsive |
+| `css/natale.css` | Tema di Natale (attivo solo con la classe `.natale`) |
+| `js/natale.js` | Finestra di date, neve, musica, blocchi e biglietto di Natale |
 | `js/levels.js` | Forme dei nove livelli e percorsi |
 | `js/game.js` | Canvas, input, punteggio, stelle, progressi |
 | `duo.html` | Pagina del disegno condiviso |

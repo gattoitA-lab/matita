@@ -1,0 +1,407 @@
+/* Matita — tema di Natale.
+   Attivo solo quando <html> ha la classe .natale (vedi js/natale.js):
+   si accende il 17 dicembre 2026 alle 18:00 e si spegne il 31 dicembre 2026. */
+
+html.natale {
+  --paper: #0c211b;
+  --paper-2: #14342b;
+  --card: #123128;
+  --ink: #f7efe0;
+  --ink-soft: #d9cfbc;
+  --muted: #a3b6ab;
+  --line: #27503f;
+  --accent: #ff5c33;
+  --accent-dark: #ff9270;
+  --teal: #63d3ab;
+  --gold: #f6c453;
+  --good: #4fce93;
+  --warn: #f0b84a;
+  --bad: #ff7a68;
+  --shadow: 0 22px 44px -28px rgba(0, 0, 0, 0.78);
+}
+
+html.natale body {
+  color: var(--ink);
+  background:
+    radial-gradient(1100px 520px at 12% -8%, rgba(40, 104, 80, 0.85) 0%, transparent 65%),
+    radial-gradient(900px 520px at 92% 4%, rgba(126, 32, 38, 0.55) 0%, transparent 60%),
+    var(--paper);
+}
+
+html.natale ::selection { background: rgba(246, 196, 83, 0.35); }
+
+/* ---------- header e ghirlanda di luci ---------- */
+
+html.natale .site-header {
+  background: rgba(10, 28, 23, 0.88);
+  border-bottom: 1px solid rgba(39, 80, 63, 0.9);
+}
+
+html.natale .site-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -7px;
+  height: 14px;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 8px 6px, #ffd166 0 3.5px, transparent 4px),
+    radial-gradient(circle at 25px 6px, #ff6b6b 0 3.5px, transparent 4px),
+    radial-gradient(circle at 42px 6px, #6fe3a1 0 3.5px, transparent 4px),
+    radial-gradient(circle at 59px 6px, #8cc2ff 0 3.5px, transparent 4px);
+  background-size: 68px 14px;
+  background-repeat: repeat-x;
+  filter: drop-shadow(0 0 3px rgba(255, 209, 102, 0.7));
+  animation: natale-luci 2.6s ease-in-out infinite alternate;
+}
+
+@keyframes natale-luci {
+  from { opacity: 0.75; }
+  to { opacity: 1; }
+}
+
+html.natale .brand-mark.natale-mark {
+  background: none;
+  box-shadow: none;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+html.natale .main-nav a:hover,
+html.natale .footer-nav a:hover { color: var(--gold); }
+
+/* ---------- superfici scure ---------- */
+
+html.natale .stat,
+html.natale .game-side,
+html.natale .game-main,
+html.natale .feature,
+html.natale .course-card,
+html.natale .faq-list details,
+html.natale .mode-card,
+html.natale .room-bar,
+html.natale .duo-shell {
+  background: rgba(18, 49, 40, 0.94);
+}
+
+html.natale .badges li { background: rgba(255, 255, 255, 0.07); }
+
+html.natale .btn-ghost:hover { background: rgba(255, 255, 255, 0.08); }
+
+html.natale .hero-art {
+  background:
+    radial-gradient(120% 90% at 15% 10%, rgba(88, 168, 132, 0.35) 0%, transparent 60%),
+    linear-gradient(160deg, #143a2e 0%, #0f2a22 55%, #1a2b3f 100%);
+  border-color: var(--line);
+}
+
+html.natale .hero-art .art-guide { stroke: rgba(247, 239, 224, 0.32); }
+
+html.natale .hero-art .art-ink {
+  stroke: var(--gold);
+  stroke-dasharray: 1800;
+  stroke-dashoffset: 1800;
+  animation-name: natale-draw;
+}
+
+@keyframes natale-draw {
+  0% { stroke-dashoffset: 1800; }
+  45% { stroke-dashoffset: 0; }
+  72% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0.25; }
+}
+
+/* ---------- gioco: tela chiara anche di notte ---------- */
+
+html.natale .canvas-wrap,
+html.natale .duo-canvas-wrap {
+  background-color: #fffdf9;
+  background-image: radial-gradient(rgba(23, 19, 15, 0.09) 1px, transparent 1px);
+  background-size: 24px 24px;
+  border-color: #d9cbb4;
+}
+
+html.natale .canvas-hint,
+html.natale .duo-hint {
+  background: rgba(255, 253, 249, 0.94);
+  color: #6b6257;
+  border-color: #e3d9c9;
+}
+
+html.natale .level-btn:hover { background: rgba(255, 255, 255, 0.07); }
+
+html.natale .level-btn[aria-current="true"] {
+  background: var(--accent);
+  color: #fffdf9;
+}
+
+html.natale .level-btn[aria-current="true"] .level-stars { color: #ffe9a8; }
+
+html.natale .level-btn:disabled { color: #6c8579; }
+
+html.natale .meter { background: #0a1d17; }
+
+html.natale .result {
+  border-color: rgba(99, 211, 171, 0.4);
+  background: linear-gradient(180deg, rgba(99, 211, 171, 0.16), rgba(99, 211, 171, 0.06));
+}
+
+html.natale .result-stars .off { color: #3d5a4f; }
+html.natale .result-score { color: var(--teal); }
+html.natale .result-text { color: var(--ink-soft); }
+
+/* ---------- percorsi, metodo, FAQ ---------- */
+
+html.natale .course-thumb {
+  background: linear-gradient(160deg, #173c31, #102b23);
+  color: var(--gold);
+}
+
+html.natale .course-card:nth-child(2) .course-thumb {
+  background: linear-gradient(160deg, #3a1f1c, #2a1512);
+  color: #ffb199;
+}
+
+html.natale .course-card:nth-child(3) .course-thumb {
+  background: linear-gradient(160deg, #1a2f47, #12233a);
+  color: #a9d1ff;
+}
+
+html.natale .course-card:nth-child(4) .course-thumb {
+  background: linear-gradient(160deg, #2c3a1a, #1d2c10);
+  color: #e9f7a8;
+}
+
+html.natale .method-art { background: linear-gradient(150deg, #143a2e, #0e2620); }
+html.natale .method-art .squiggle { border-color: rgba(247, 239, 224, 0.3); }
+
+html.natale .faq-list summary::after { color: var(--gold); }
+
+/* ---------- CTA e teaser ---------- */
+
+html.natale .cta-inner { background: linear-gradient(150deg, #3d1518, #6d1d21 55%, #15402f); }
+
+html.natale .duo-teaser-inner {
+  background: linear-gradient(150deg, #143a2e, #1c2a3d 60%, #4a181d);
+  border-color: rgba(246, 196, 83, 0.3);
+}
+
+/* ---------- scelta modalità ---------- */
+
+html.natale .mode-card:hover {
+  border-color: rgba(246, 196, 83, 0.5);
+  box-shadow: 0 26px 50px -30px rgba(0, 0, 0, 0.9);
+}
+
+html.natale .mode-thumb-solo { background: linear-gradient(160deg, #14392e, #0f2a22); }
+html.natale .mode-thumb-duo { background: linear-gradient(160deg, #1b2a44, #121f33); }
+
+html.natale .mode-thumb-solo svg path:first-child { stroke: rgba(247, 239, 224, 0.4); }
+
+/* ---------- tela condivisa e schermo pieno ---------- */
+
+html.natale .lesson-chip { background: rgba(255, 255, 255, 0.06); color: var(--ink); }
+html.natale .lesson-chip:hover { border-color: var(--gold); }
+html.natale .lesson-chip[aria-pressed="true"] { background: var(--gold); border-color: var(--gold); color: #14211b; }
+
+html.natale .size-btn { background: rgba(255, 255, 255, 0.06); border-color: var(--line); }
+html.natale .size-dot { background: var(--ink); }
+
+html.natale .swatch[aria-pressed="true"] { border-color: var(--gold); }
+
+html.natale body.focus-mode .duo-shell { background: var(--paper); }
+
+html.natale body.focus-mode .duo-tools {
+  background: rgba(18, 49, 40, 0.96);
+  border-color: var(--line);
+}
+
+/* ---------- striscia di auguri in alto ---------- */
+
+.natale-banner {
+  position: relative;
+  z-index: 45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  padding: 9px 16px;
+  background: linear-gradient(90deg, #7a1f24, #a52a2a 34%, #1c5a43 68%, #7a1f24);
+  color: #fff4d6;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-align: center;
+  border-bottom: 1px solid rgba(246, 196, 83, 0.35);
+}
+
+.natale-banner strong { color: #ffd166; }
+#natale-banner-days { color: #ffe9a8; }
+
+/* ---------- blocchi di Natale ---------- */
+
+.natale-blocks .section-head { margin-bottom: 30px; }
+
+.natale-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.natale-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  border-radius: 22px;
+  border: 1px solid rgba(246, 196, 83, 0.28);
+  background:
+    radial-gradient(120% 80% at 100% 0%, rgba(246, 196, 83, 0.12), transparent 55%),
+    rgba(18, 49, 40, 0.94);
+  box-shadow: var(--shadow);
+}
+
+.natale-block h3 { font-size: 1.15rem; }
+.natale-block p { color: var(--ink-soft); font-size: 0.94rem; }
+.natale-block .btn { align-self: flex-start; margin-top: auto; }
+
+.natale-block-thumb {
+  aspect-ratio: 4 / 3;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: linear-gradient(160deg, #173c31, #102b23);
+  color: var(--gold);
+  display: grid;
+  place-items: center;
+  padding: 8%;
+}
+
+.natale-block-thumb svg { width: 100%; height: 100%; display: block; }
+
+.natale-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.natale-chip {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.natale-chip:hover { border-color: var(--gold); color: var(--gold); }
+
+.natale-count {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.natale-count div {
+  text-align: center;
+  padding: 10px 4px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.natale-count strong {
+  display: block;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffd166;
+}
+
+.natale-count span {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.natale-small { font-size: 0.8rem; color: var(--muted); }
+
+.natale-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 22px;
+  padding: 16px 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(246, 196, 83, 0.35);
+  background: rgba(18, 49, 40, 0.94);
+  color: var(--ink-soft);
+  font-size: 0.94rem;
+  text-decoration: none;
+  box-shadow: var(--shadow);
+}
+
+.natale-callout strong { color: #ffd166; }
+.natale-callout:hover { border-color: var(--gold); }
+
+/* ---------- neve e musica ---------- */
+
+#natale-neve {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 70;
+}
+
+.natale-music {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 75;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(246, 196, 83, 0.6);
+  background: rgba(18, 49, 40, 0.92);
+  color: #ffe9a8;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 14px 30px -16px rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+}
+
+.natale-music:hover { border-color: var(--gold); }
+
+.natale-music[aria-pressed="false"] {
+  opacity: 0.72;
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 980px) {
+  .natale-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 620px) {
+  .natale-banner { font-size: 0.78rem; }
+  .natale-music { right: 12px; bottom: 12px; padding: 9px 14px; }
+  .natale-count strong { font-size: 1.25rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.natale .site-header::after { animation: none; }
+  html.natale .hero-art .art-ink { animation: none; stroke-dashoffset: 0; }
+}

@@ -100,6 +100,7 @@
 
   function isUnlocked(index) {
     if (index <= 0) return true;
+    if (LEVELS[index].free) return true;
     if (state.relax) return true;
     var prev = LEVELS[index - 1];
     return (state.progress.stars[prev.id] || 0) > 0;
@@ -486,7 +487,8 @@
   function renderHeroArt() {
     var host = document.getElementById('hero-art');
     if (!host) return;
-    var shape = LEVELS.find(function (item) { return item.id === 'cuore'; }) || LEVELS[0];
+    var shape = LEVELS.find(function (item) { return item.free; }) ||
+      LEVELS.find(function (item) { return item.id === 'cuore'; }) || LEVELS[0];
     host.innerHTML =
       '<svg viewBox="0 0 1000 750" aria-hidden="true">' +
       '<path class="art-guide" d="' + shape.d + '"/>' +
@@ -499,4 +501,9 @@
   renderCourses();
   selectLevel(0);
   resize();
+
+  /* API usata dai blocchi di Natale per aprire un livello. */
+  window.MatitaGame = {
+    selectLevel: function (id) { selectLevelById(id); }
+  };
 })();
