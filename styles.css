@@ -1161,6 +1161,7 @@ body.focus-mode .duo-tools-end { margin-left: 0; }
 
 .tool-btn {
   padding: 8px 14px;
+  white-space: nowrap;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--card);

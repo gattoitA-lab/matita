@@ -88,6 +88,8 @@
             <button type="button" class="tool-btn" data-tool="bucket" aria-pressed="false">Secchio</button>
             <button type="button" class="tool-btn" data-tool="line" aria-pressed="false">Linea</button>
             <button type="button" class="tool-btn" data-tool="triangle" aria-pressed="false">Triangolo</button>
+            <button type="button" class="tool-btn" id="btn-image">Foto/GIF</button>
+            <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
           </div>
           <div class="tool-group">
             <div id="color-picker" role="group" aria-label="Colore del tratto" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
@@ -111,7 +113,9 @@
           La traccia azzurra è il disegno da seguire: scegliete <strong>Tela vuota</strong> per disegnare
           quello che volete. <strong>Matita</strong> disegna a mano libera, <strong>Gomma</strong> cancella
           tratti e colori, <strong>Secchio</strong> riempie le zone chiuse, <strong>Linea</strong> e
-          <strong>Triangolo</strong> si trascinano sulla tela. Il riquadro arcobaleno apre colori infiniti.
+          <strong>Triangolo</strong> si trascinano sulla tela. <strong>Foto o GIF</strong> importa
+          un'immagine dal dispositivo: le foto vengono ridotte per viaggiare veloci, le GIF si animano
+          sulla tela. Il riquadro arcobaleno apre colori infiniti.
           I tratti viaggiano diretti tra i browser: nessun disegno viene salvato su un server.
           <strong>Scarica disegno</strong> salva un PNG con tutto quello che avete fatto insieme,
           <strong>Schermo pieno</strong> apre la tela a tutta finestra con gli strumenti sotto mano.

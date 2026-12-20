@@ -36,6 +36,8 @@
   var btnFocus = document.getElementById('btn-focus');
   var colorPicker = document.getElementById('color-picker');
   var colorCustom = document.getElementById('color-custom');
+  var btnImage = document.getElementById('btn-image');
+  var imageInput = document.getElementById('image-input');
   var sizePicker = document.getElementById('size-picker');
   var toolButtons = document.querySelectorAll('button[data-tool]');
   var lessonPicker = document.getElementById('duo-lessons');
@@ -140,6 +142,8 @@
   var sx = 0;
   var sy = 0;
   var raf = 0;
+  var animRaf = 0;
+  var noticeTimer = 0;
 
   /* ---------- stato della stanza ---------- */
 
@@ -478,6 +482,16 @@
         y: Math.round(item.y * 10) / 10
       };
     }
+    if (item.kind === 'image') {
+      return {
+        id: item.id,
+        kind: 'image',
+        src: item.src,
+        x: Math.round(item.x), y: Math.round(item.y),
+        w: Math.round(item.w), h: Math.round(item.h),
+        gif: !!item.gif
+      };
+    }
     return serializeStroke(item);
   }
 
@@ -651,6 +665,32 @@
         done: true,
         mask: null
       };
+    }
+    if (raw.kind === 'image') {
+      if (typeof raw.src !== 'string' || !/^data:image\//i.test(raw.src)) return null;
+      var ix = Number(raw.x);
+      var iy = Number(raw.y);
+      var iw = Number(raw.w);
+      var ih = Number(raw.h);
+      if (!isFinite(ix) || !isFinite(iy) || !isFinite(iw) || !isFinite(ih)) return null;
+      if (iw < 4 || ih < 4 || iw > LOGICAL_W || ih > LOGICAL_H) return null;
+      var imageItem = {
+        id: raw.id,
+        kind: 'image',
+        src: raw.src,
+        x: clampX(ix),
+        y: clampY(iy),
+        w: iw,
+        h: ih,
+        gif: !!raw.gif,
+        remote: true,
+        done: true,
+        mask: null,
+        img: null,
+        loaded: false
+      };
+      prepareImage(imageItem);
+      return imageItem;
     }
     if (!Array.isArray(raw.pts)) return null;
     var size = typeof raw.size === 'number' && raw.size > 0 ? raw.size : SIZES[1];
@@ -876,6 +916,11 @@
       if (item.done === false) continue;
       if (item.kind === 'fill') {
         item.mask = floodFill(item);
+      } else if (item.kind === 'image') {
+        if (!item.gif && item.loaded && item.img) {
+          paperCtx.drawImage(item.img, item.x, item.y, item.w, item.h);
+        }
+        item.mask = null;
       } else {
         drawStroke(paperCtx, item);
         item.mask = null;
@@ -946,6 +991,13 @@
 
     ctx.drawImage(paperCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
 
+    for (var gi = 0; gi < state.items.length; gi++) {
+      var gitem = state.items[gi];
+      if (gitem.kind === 'image' && gitem.gif && gitem.loaded && gitem.img) {
+        ctx.drawImage(gitem.img, gitem.x, gitem.y, gitem.w, gitem.h);
+      }
+    }
+
     var lesson = lessonById(state.lessonId);
     if (lesson) {
       ctx.save();
@@ -992,7 +1044,11 @@
     octx.lineCap = 'round';
     octx.lineJoin = 'round';
     for (var i = 0; i < state.items.length; i++) {
-      if (state.items[i].done === false) drawStroke(octx, state.items[i]);
+      var item = state.items[i];
+      if (item.done === false) drawStroke(octx, item);
+      if (item.kind === 'image' && item.gif && item.loaded && item.img) {
+        octx.drawImage(item.img, item.x, item.y, item.w, item.h);
+      }
     }
     return out;
   }
@@ -1080,6 +1136,11 @@
   }
 
   function hitItem(item, p, radius) {
+    if (item.kind === 'image') {
+      var ox = Math.min(Math.max(p.x, item.x), item.x + item.w);
+      var oy = Math.min(Math.max(p.y, item.y), item.y + item.h);
+      return Math.hypot(p.x - ox, p.y - oy) <= radius;
+    }
     if (item.kind === 'fill') {
       if (!item.mask) return false;
       var offsets = [[0, 0]];
@@ -1119,6 +1180,147 @@
     if (!removed.length) return;
     recompose();
     removed.forEach(function (id) { send({ t: 'undo', id: id }); });
+  }
+
+  /* ---------- foto e GIF ---------- */
+
+  function showNotice(text) {
+    if (!duoHint) return;
+    duoHint.textContent = text;
+    duoHint.hidden = false;
+    if (noticeTimer) window.clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(function () {
+      noticeTimer = 0;
+      duoHint.textContent = 'Crea una stanza per disegnare';
+      if (state.code) duoHint.hidden = true;
+    }, 2800);
+  }
+
+  function hasGif() {
+    for (var i = 0; i < state.items.length; i++) {
+      var item = state.items[i];
+      if (item.kind === 'image' && item.gif) return true;
+    }
+    return false;
+  }
+
+  function animTick() {
+    animRaf = 0;
+    if (!hasGif()) return;
+    requestDraw();
+    animRaf = window.requestAnimationFrame(animTick);
+  }
+
+  function ensureAnim() {
+    if (animRaf || !hasGif()) return;
+    animRaf = window.requestAnimationFrame(animTick);
+  }
+
+  function prepareImage(item) {
+    var img = new Image();
+    item.img = img;
+    item.loaded = false;
+    img.onload = function () {
+      item.loaded = true;
+      recompose();
+      ensureAnim();
+    };
+    img.onerror = function () {
+      item.loaded = false;
+    };
+    img.src = item.src;
+  }
+
+  function loadImportedImage(src, isGif) {
+    var probe = new Image();
+    probe.onerror = function () { showNotice('Immagine non valida.'); };
+    probe.onload = function () {
+      var nw = probe.naturalWidth || probe.width || 1;
+      var nh = probe.naturalHeight || probe.height || 1;
+      var finalSrc = src;
+      if (!isGif) {
+        var maxSide = 800;
+        var scale = Math.min(1, maxSide / Math.max(nw, nh));
+        var outW = Math.max(1, Math.round(nw * scale));
+        var outH = Math.max(1, Math.round(nh * scale));
+        var oc = document.createElement('canvas');
+        oc.width = outW;
+        oc.height = outH;
+        var octx = oc.getContext('2d');
+        octx.drawImage(probe, 0, 0, outW, outH);
+        try {
+          finalSrc = oc.toDataURL('image/webp', 0.84);
+        } catch (err) {
+          finalSrc = src;
+        }
+        if (finalSrc.indexOf('data:image/') !== 0) finalSrc = src;
+      }
+
+      var aspect = nw / nh;
+      var maxW = LOGICAL_W * 0.55;
+      var maxH = LOGICAL_H * 0.55;
+      var w = maxW;
+      var h = w / aspect;
+      if (h > maxH) {
+        h = maxH;
+        w = h * aspect;
+      }
+      w = Math.max(8, Math.round(w));
+      h = Math.max(8, Math.round(h));
+
+      var item = {
+        id: makeId('img'),
+        kind: 'image',
+        src: finalSrc,
+        x: Math.round((LOGICAL_W - w) / 2),
+        y: Math.round((LOGICAL_H - h) / 2),
+        w: w,
+        h: h,
+        gif: isGif,
+        remote: false,
+        done: true,
+        mask: null,
+        img: null,
+        loaded: false
+      };
+      prepareImage(item);
+      state.items.push(item);
+      recompose();
+      send({ t: 'item', item: serializeItem(item) });
+      ensureAnim();
+      showNotice(isGif ? 'GIF aggiunta alla tela' : 'Foto aggiunta alla tela');
+    };
+    probe.src = src;
+  }
+
+  function importImageFile(file) {
+    if (!file) return;
+    if (!state.code) {
+      setStatus('idle', 'Crea una stanza o entra con un codice per aggiungere immagini.');
+      return;
+    }
+    var type = (file.type || '').toLowerCase();
+    if (!/^image\/(png|jpe?g|webp|gif)$/.test(type)) {
+      showNotice('Formato non supportato: usa foto JPG, PNG, WebP o GIF.');
+      return;
+    }
+    var isGif = type === 'image/gif';
+    var limit = isGif ? 2.5 * 1024 * 1024 : 15 * 1024 * 1024;
+    if (file.size > limit) {
+      showNotice(isGif ? 'GIF troppo grande (massimo 2,5 MB).' : 'Foto troppo grande (massimo 15 MB).');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onerror = function () { showNotice('Impossibile leggere il file.'); };
+    reader.onload = function () {
+      var src = String(reader.result || '');
+      if (src.indexOf('data:image/') !== 0) {
+        showNotice('Immagine non valida.');
+        return;
+      }
+      loadImportedImage(src, isGif);
+    };
+    reader.readAsDataURL(file);
   }
 
   /* ---------- forme ---------- */
@@ -1437,6 +1639,21 @@
 
   if (colorCustom) {
     colorCustom.addEventListener('input', function () { pickColor(colorCustom.value); });
+  }
+
+  if (btnImage && imageInput) {
+    btnImage.addEventListener('click', function () {
+      if (!state.code) {
+        setStatus('idle', 'Crea una stanza o entra con un codice per aggiungere immagini.');
+        return;
+      }
+      imageInput.value = '';
+      imageInput.click();
+    });
+    imageInput.addEventListener('change', function () {
+      var file = imageInput.files && imageInput.files[0];
+      if (file) importImageFile(file);
+    });
   }
 
   btnCreate.addEventListener('click', createRoom);
