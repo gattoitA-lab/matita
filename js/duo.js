@@ -492,6 +492,16 @@
         gif: !!item.gif
       };
     }
+    if (item.kind === 'text') {
+      return {
+        id: item.id,
+        kind: 'text',
+        text: item.text,
+        color: item.color,
+        x: Math.round(item.x), y: Math.round(item.y),
+        size: item.size
+      };
+    }
     return serializeStroke(item);
   }
 
@@ -691,6 +701,33 @@
       };
       prepareImage(imageItem);
       return imageItem;
+    }
+    if (raw.kind === 'text') {
+      if (typeof raw.text !== 'string') return null;
+      var text = raw.text.replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!text) return null;
+      var tx = Number(raw.x);
+      var ty = Number(raw.y);
+      var tsize = Number(raw.size);
+      if (!isFinite(tx) || !isFinite(ty)) return null;
+      if (!isFinite(tsize)) tsize = 40;
+      tsize = Math.min(Math.max(tsize, 12), 140);
+      var textItem = {
+        id: raw.id,
+        kind: 'text',
+        text: text,
+        color: color,
+        x: clampX(tx),
+        y: clampY(ty),
+        size: tsize,
+        remote: true,
+        done: true,
+        mask: null,
+        w: 0,
+        h: 0
+      };
+      measureTextItem(textItem);
+      return textItem;
     }
     if (!Array.isArray(raw.pts)) return null;
     var size = typeof raw.size === 'number' && raw.size > 0 ? raw.size : SIZES[1];
@@ -921,12 +958,37 @@
           paperCtx.drawImage(item.img, item.x, item.y, item.w, item.h);
         }
         item.mask = null;
+      } else if (item.kind === 'text') {
+        drawText(paperCtx, item);
+        item.mask = null;
       } else {
         drawStroke(paperCtx, item);
         item.mask = null;
       }
     }
     requestDraw();
+  }
+
+  function textFont(size) {
+    return '700 ' + size + 'px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+  }
+
+  function measureTextItem(item) {
+    paperCtx.save();
+    paperCtx.font = textFont(item.size);
+    var width = paperCtx.measureText(item.text).width;
+    paperCtx.restore();
+    item.w = Math.max(8, Math.ceil(width));
+    item.h = Math.ceil(item.size * 1.25);
+  }
+
+  function drawText(target, item) {
+    target.save();
+    target.font = textFont(item.size);
+    target.textBaseline = 'top';
+    target.fillStyle = item.color;
+    target.fillText(item.text, item.x, item.y);
+    target.restore();
   }
 
   function drawStroke(target, stroke) {
@@ -1136,7 +1198,7 @@
   }
 
   function hitItem(item, p, radius) {
-    if (item.kind === 'image') {
+    if (item.kind === 'image' || item.kind === 'text') {
       var ox = Math.min(Math.max(p.x, item.x), item.x + item.w);
       var oy = Math.min(Math.max(p.y, item.y), item.y + item.h);
       return Math.hypot(p.x - ox, p.y - oy) <= radius;
@@ -1180,6 +1242,34 @@
     if (!removed.length) return;
     recompose();
     removed.forEach(function (id) { send({ t: 'undo', id: id }); });
+  }
+
+  /* ---------- scritte ---------- */
+
+  function addTextItem(text, point) {
+    var fontSize = Math.round(state.size * 3.5 + 18);
+    var item = {
+      id: makeId('txt'),
+      kind: 'text',
+      text: text,
+      color: state.color,
+      x: point.x,
+      y: point.y,
+      size: fontSize,
+      remote: false,
+      done: true,
+      mask: null,
+      w: 0,
+      h: 0
+    };
+    measureTextItem(item);
+    if (item.x + item.w > LOGICAL_W) item.x = Math.max(0, LOGICAL_W - item.w - 4);
+    if (item.y + item.h > LOGICAL_H) item.y = Math.max(0, LOGICAL_H - item.h - 4);
+    item.x = Math.round(item.x);
+    item.y = Math.round(item.y);
+    state.items.push(item);
+    recompose();
+    send({ t: 'item', item: serializeItem(item) });
   }
 
   /* ---------- foto e GIF ---------- */
@@ -1401,6 +1491,15 @@
 
     if (state.tool === 'bucket') {
       useBucket(point);
+      return;
+    }
+
+    if (state.tool === 'text') {
+      var typed = window.prompt('Scrivi il testo da aggiungere alla tela:', '');
+      if (typed === null) return;
+      typed = typed.replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!typed) return;
+      addTextItem(typed, point);
       return;
     }
 

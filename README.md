@@ -25,6 +25,8 @@ Strumenti della tela (tela 1400×1000, più grande e a tutto schermo con **Scher
 - **Gomma**: cancella tratti, forme e riempimenti che tocca, anche degli altri.
 - **Secchio**: riempie di colore la zona chiusa su cui fai clic.
 - **Linea** e **Triangolo**: si trascinano sulla tela per disegnare la forma.
+- **Testo**: fai clic sulla tela, scrivi la frase e compare nel punto scelto con il colore e lo
+  spessore attivi; la gomma cancella anche le scritte.
 - **Foto o GIF**: importa un'immagine dal dispositivo (JPG, PNG, WebP o GIF fino a 2,5 MB). Le foto
   vengono ridotte a 800 px per lato e sincronizzate con gli altri; le GIF si animano sulla tela.
   La gomma cancella anche le immagini.
