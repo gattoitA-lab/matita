@@ -214,6 +214,18 @@ html.natale .size-dot { background: var(--ink); }
 
 html.natale .swatch[aria-pressed="true"] { border-color: var(--gold); }
 
+html.natale .tool-btn {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+}
+html.natale .tool-btn:hover { border-color: var(--gold); }
+html.natale .tool-btn[aria-pressed="true"] {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #14211b;
+}
+html.natale .color-custom input { background: rgba(255, 255, 255, 0.06); border-color: var(--line); }
+
 html.natale body.focus-mode .duo-shell { background: var(--paper); }
 
 html.natale body.focus-mode .duo-tools {

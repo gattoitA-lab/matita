@@ -1,17 +1,23 @@
-/* Matita — disegno in due.
-   Una sola tela condivisa con la traccia da seguire: ogni giocatore disegna
-   con il proprio colore e vede i tratti dell'altro in tempo reale (WebRTC). */
+/* Matita — tela condivisa.
+   Una sola tela condivisa con la traccia da seguire: più amici disegnano
+   insieme in tempo reale (WebRTC). Chi crea la stanza fa da centro: gli
+   altri si collegano a lui e lui inoltra i messaggi a tutti.
+   Strumenti: matita, gomma, secchio (riempimento), linea, triangolo e
+   colori infiniti. Tutto viene sincronizzato tra i partecipanti. */
 (function () {
   'use strict';
 
-  var LOGICAL_W = 1000;
-  var LOGICAL_H = 750;
+  var LOGICAL_W = 1400;
+  var LOGICAL_H = 1000;
   var PEER_PREFIX = 'matita-duo-';
   var CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  var COLORS = ['#17130f', '#ff5c33', '#e0a637', '#1f8a5f', '#1f6feb', '#a855f7', '#e0567a'];
+  var COLORS = ['#17130f', '#ff5c33', '#e0a637', '#1f8a5f', '#1f6feb', '#a855f7', '#e0567a', '#ffffff'];
   var SIZES = [4, 9, 16];
   var FLUSH_MS = 40;
   var CURSOR_MS = 90;
+  var MAX_GUESTS = 9;
+  var PAPER = '#fffdf9';
+  var FILL_TOLERANCE = 42;
 
   var canvas = document.getElementById('duo-board');
   var ctx = canvas ? canvas.getContext('2d') : null;
@@ -29,7 +35,9 @@
   var btnDownload = document.getElementById('btn-download');
   var btnFocus = document.getElementById('btn-focus');
   var colorPicker = document.getElementById('color-picker');
+  var colorCustom = document.getElementById('color-custom');
   var sizePicker = document.getElementById('size-picker');
+  var toolButtons = document.querySelectorAll('button[data-tool]');
   var lessonPicker = document.getElementById('duo-lessons');
   var legend = document.getElementById('duo-legend');
   var duoHint = document.getElementById('duo-hint');
@@ -56,24 +64,77 @@
     return out;
   }
 
+  /* ---------- colore e piccoli helper ---------- */
+
+  function normalizeColor(value) {
+    if (typeof value !== 'string') return null;
+    var v = value.trim();
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(v)) {
+      return ('#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]).toLowerCase();
+    }
+    return null;
+  }
+
+  function hexToRgb(hex) {
+    var c = normalizeColor(hex) || '#17130f';
+    return {
+      r: parseInt(c.slice(1, 3), 16),
+      g: parseInt(c.slice(3, 5), 16),
+      b: parseInt(c.slice(5, 7), 16)
+    };
+  }
+
+  function hslToHex(h, s, l) {
+    s /= 100;
+    l /= 100;
+    var a = s * Math.min(l, 1 - l);
+    var f = function (n) {
+      var k = (n + h / 30) % 12;
+      var color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+      return ('0' + Math.round(color * 255).toString(16)).slice(-2);
+    };
+    return '#' + f(0) + f(8) + f(4);
+  }
+
+  function clampX(x) { return Math.min(Math.max(x, 0), LOGICAL_W); }
+  function clampY(y) { return Math.min(Math.max(y, 0), LOGICAL_H); }
+
+  function clampPoint(x, y) {
+    return { x: clampX(Number(x) || 0), y: clampY(Number(y) || 0) };
+  }
+
+  /* ---------- tela di base per secchi e riempimenti ---------- */
+
+  var paperCanvas = document.createElement('canvas');
+  paperCanvas.width = LOGICAL_W;
+  paperCanvas.height = LOGICAL_H;
+  var paperCtx = paperCanvas.getContext('2d', { willReadFrequently: true });
+
   var state = {
     role: null,
     code: null,
     peer: null,
-    conn: null,
+    conns: [],
+    selfId: null,
     connected: false,
-    strokes: [],
+    items: [],
     active: null,
+    preview: null,
     pending: [],
     flushTimer: 0,
     cursorTimer: 0,
     color: COLORS[1],
-    partnerColor: null,
-    partnerCursor: null,
+    tool: 'pen',
     size: SIZES[1],
     lessonId: 'pesce',
     seq: 0,
-    drawing: false
+    guestSeq: 0,
+    drawing: false,
+    erasing: false,
+    lastErase: null,
+    roster: [],
+    cursors: {}
   };
 
   var sx = 0;
@@ -104,6 +165,11 @@
     return out;
   }
 
+  function makeId(prefix) {
+    return (prefix || 's') + '-' + state.selfId + '-' + (++state.seq) + '-' + Date.now().toString(36) +
+      '-' + Math.floor(Math.random() * 1e6).toString(36);
+  }
+
   function shareUrl(code) {
     return window.location.origin + window.location.pathname + '?room=' + encodeURIComponent(code);
   }
@@ -119,17 +185,16 @@
   function teardown() {
     state.connected = false;
     state.drawing = false;
+    state.erasing = false;
     state.active = null;
-    state.partnerCursor = null;
-    state.partnerColor = null;
-    if (state.conn) {
-      try { state.conn.close(); } catch (err) { /* ignora */ }
-    }
+    state.preview = null;
+    state.lastErase = null;
+    state.cursors = {};
     if (state.peer) {
       try { state.peer.destroy(); } catch (err) { /* ignora */ }
     }
-    state.conn = null;
     state.peer = null;
+    state.conns = [];
     state.pending = [];
     if (state.flushTimer) {
       window.clearTimeout(state.flushTimer);
@@ -138,6 +203,65 @@
     if (state.cursorTimer) {
       window.clearTimeout(state.cursorTimer);
       state.cursorTimer = 0;
+    }
+  }
+
+  function rawSend(conn, message) {
+    if (!conn || !conn.open) return;
+    try { conn.send(message); } catch (err) { /* canale chiuso */ }
+  }
+
+  function sendRawAll(message) {
+    if (state.role === 'host') {
+      state.conns.forEach(function (entry) {
+        if (entry.id) rawSend(entry.conn, message);
+      });
+    } else if (state.conns[0]) {
+      rawSend(state.conns[0].conn, message);
+    }
+  }
+
+  function send(message) {
+    message.from = state.selfId;
+    sendRawAll(message);
+  }
+
+  function hostPeople() {
+    var people = [{ id: 'host', color: state.color, label: 'Chi ha aperto' }];
+    state.conns.forEach(function (entry) {
+      if (entry.id) people.push({ id: entry.id, color: entry.color, label: entry.label });
+    });
+    return people;
+  }
+
+  function connectedGuests() {
+    var n = 0;
+    state.conns.forEach(function (entry) { if (entry.id) n++; });
+    return n;
+  }
+
+  function broadcastRoster() {
+    if (state.role === 'host') sendRawAll({ t: 'roster', people: hostPeople() });
+  }
+
+  function updateStatus() {
+    if (state.role === 'host') {
+      var n = connectedGuests();
+      if (n === 0) {
+        setStatus('waiting', 'Stanza ' + state.code + ' pronta. Manda il link: chi entra disegna sulla stessa tela. Possono entrare più amici insieme.');
+      } else if (n === 1) {
+        setStatus('online', 'Collegato: 1 amico sta disegnando con te. Puoi invitare anche altri.');
+      } else {
+        setStatus('online', 'Collegati: ' + n + ' amici stanno disegnando con te.');
+      }
+    } else if (state.role === 'guest') {
+      if (!state.connected) return;
+      var total = Math.max(1, state.roster.length);
+      if (total === 1) {
+        setStatus('online', 'Collegato alla stanza ' + state.code + '. Sei l\'unico per ora: manda il link ai tuoi amici.');
+      } else {
+        setStatus('online', 'Collegati in ' + total + ' sulla stessa tela: ognuno ha il suo colore.');
+      }
     }
   }
 
@@ -152,9 +276,13 @@
 
   function startHost(code) {
     state.role = 'host';
+    state.selfId = 'host';
     state.code = code;
     state.color = COLORS[1];
-    state.strokes = [];
+    state.items = [];
+    state.roster = [{ id: 'host', color: state.color, label: 'Chi ha aperto' }];
+    state.cursors = {};
+    state.guestSeq = 0;
     rememberCode(code);
     roomCodeLabel.textContent = code;
     setRoomVisible(true);
@@ -163,24 +291,27 @@
     renderTools();
     renderLegend();
     renderLessons();
-    requestDraw();
+    recompose();
+    updateStatus();
 
     var peer = new window.Peer(PEER_PREFIX + code, { debug: 1 });
     state.peer = peer;
 
     peer.on('open', function () {
       if (state.code !== code) return;
-      setStatus('waiting', 'Stanza ' + code + ' pronta. Manda il link: appena entra, disegnate sulla stessa tela.');
-      sendHello();
-      sendSnapshot();
+      updateStatus();
     });
 
     peer.on('connection', function (conn) {
-      if (state.conn && state.conn.open) {
+      if (state.role !== 'host' || state.code !== code) {
+        try { conn.close(); } catch (err) { /* ignora */ }
+        return;
+      }
+      if (state.conns.length >= MAX_GUESTS) {
         try { conn.close(); } catch (err) { /* stanza piena */ }
         return;
       }
-      acceptConnection(conn);
+      acceptGuest(conn);
     });
 
     peer.on('error', function (err) { handlePeerError(err); });
@@ -193,9 +324,12 @@
     }
     teardown();
     state.role = 'guest';
+    state.selfId = 'g-' + randomCode().toLowerCase() + '-' + Date.now().toString(36);
     state.code = code;
     state.color = COLORS[4];
-    state.strokes = [];
+    state.items = [];
+    state.roster = [{ id: state.selfId, color: state.color, label: 'Tu' }];
+    state.cursors = {};
     rememberCode(code);
     roomCodeLabel.textContent = code;
     setRoomVisible(true);
@@ -204,54 +338,87 @@
     renderTools();
     renderLegend();
     renderLessons();
-    requestDraw();
+    recompose();
 
     var peer = new window.Peer({ debug: 1 });
     state.peer = peer;
 
     peer.on('open', function () {
-      if (state.code !== code) return;
+      if (state.code !== code || state.role !== 'guest') return;
       var conn = peer.connect(PEER_PREFIX + code, { reliable: true });
-      acceptConnection(conn, true);
+      acceptHost(conn);
     });
 
     peer.on('error', function (err) { handlePeerError(err); });
   }
 
-  function acceptConnection(conn, isGuest) {
-    state.conn = conn;
+  function acceptGuest(conn) {
+    var entry = { conn: conn, id: null, color: COLORS[0], label: '', cursor: null };
+    state.conns.push(entry);
 
-    conn.on('open', function () {
+    conn.on('data', function (data) { onHostData(entry, data); });
+    conn.on('close', function () { removeGuest(entry); });
+    conn.on('error', function () { removeGuest(entry); });
+  }
+
+  function removeGuest(entry) {
+    var index = state.conns.indexOf(entry);
+    if (index < 0) return;
+    state.conns.splice(index, 1);
+    if (entry.id) delete state.cursors[entry.id];
+    if (state.role === 'host' && state.code) {
+      state.roster = hostPeople();
+      broadcastRoster();
+      renderLegend();
+      updateStatus();
+      requestDraw();
+    }
+  }
+
+  function pickGuestColor(preferred) {
+    var used = {};
+    hostPeople().forEach(function (p) { if (p.color) used[p.color] = true; });
+    if (preferred && !used[preferred]) return preferred;
+    for (var i = 0; i < COLORS.length; i++) {
+      if (!used[COLORS[i]]) return COLORS[i];
+    }
+    return hslToHex(Math.floor(Math.random() * 360), 72, 52);
+  }
+
+  function acceptHost(conn) {
+    state.conns = [{ conn: conn, id: 'host' }];
+    var opened = false;
+
+    function onOpen() {
+      if (opened) return;
+      opened = true;
       state.connected = true;
-      sendHello();
-      sendSnapshot();
-      setStatus('online', 'Collegati: state disegnando sulla stessa tela, ognuno con il suo colore.');
+      send({ t: 'hello', id: state.selfId, color: state.color, lesson: state.lessonId });
+      updateStatus();
       hideHint();
       renderLegend();
       requestDraw();
-    });
-
-    conn.on('data', function (data) { onMessage(data); });
-
-    conn.on('close', function () {
-      state.connected = false;
-      state.conn = null;
-      state.partnerCursor = null;
-      setStatus('offline', 'Il compagno si è disconnesso. Il disegno resta qui: rientra nella stanza per continuare.');
-      renderLegend();
-      requestDraw();
-    });
-
-    conn.on('error', function () {
-      state.connected = false;
-      state.partnerCursor = null;
-      setStatus('error', 'Collegamento interrotto. Riprova a creare o entrare nella stanza.');
-      renderLegend();
-    });
-
-    if (isGuest && conn.open) {
-      state.connected = true;
     }
+
+    conn.on('open', onOpen);
+    if (conn.open) onOpen();
+    conn.on('data', function (data) { onGuestData(data); });
+    conn.on('close', function () { hostGone('offline'); });
+    conn.on('error', function () { hostGone('error'); });
+  }
+
+  function hostGone(kind) {
+    state.connected = false;
+    state.conns = [];
+    state.cursors = {};
+    state.roster = [{ id: state.selfId, color: state.color, label: 'Tu' }];
+    if (kind === 'error') {
+      setStatus('error', 'Collegamento interrotto. Riprova a creare o entrare nella stanza.');
+    } else {
+      setStatus('offline', 'La stanza si è chiusa. Il disegno resta qui: crea una nuova stanza o entra con un codice.');
+    }
+    renderLegend();
+    requestDraw();
   }
 
   function handlePeerError(err) {
@@ -264,7 +431,7 @@
     }
     if (type === 'peer-unavailable') {
       state.connected = false;
-      setStatus('error', 'Nessuno in questa stanza. Controlla il codice o chiedi al tuo compagno di crearla.');
+      setStatus('error', 'Nessuno in questa stanza. Controlla il codice o chiedi a chi l\'ha creata di aprirla di nuovo.');
       return;
     }
     if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') {
@@ -277,67 +444,188 @@
 
   /* ---------- messaggi ---------- */
 
-  function send(message) {
-    if (!state.conn || !state.conn.open) return;
-    try { state.conn.send(message); } catch (err) { /* canale chiuso */ }
-  }
-
   function sendHello() {
-    send({ t: 'hello', color: state.color, lesson: state.lessonId });
+    send({ t: 'hello', id: state.selfId, color: state.color, lesson: state.lessonId });
   }
 
-  function sendSnapshot() {
-    if (!state.strokes.length) return;
-    send({ t: 'snapshot', lesson: state.lessonId, strokes: state.strokes.map(serializeStroke) });
+  function sendSnapshotTo(entry) {
+    var items = [];
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].done !== false) items.push(serializeItem(state.items[i]));
+    }
+    rawSend(entry.conn, { t: 'snapshot', lesson: state.lessonId, items: items });
   }
 
   function serializeStroke(stroke) {
     return {
       id: stroke.id,
+      kind: 'stroke',
       color: stroke.color,
       size: stroke.size,
-      pts: stroke.pts.map(function (p) { return [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]; })
+      pts: stroke.pts.map(function (p) {
+        return [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
+      })
     };
   }
 
-  function onMessage(message) {
-    if (!message || typeof message !== 'object') return;
-    switch (message.t) {
-      case 'hello':
-        if (typeof message.color === 'string') state.partnerColor = message.color;
-        if (typeof message.lesson === 'string') applyLesson(message.lesson, false);
+  function serializeItem(item) {
+    if (item.kind === 'fill') {
+      return {
+        id: item.id,
+        kind: 'fill',
+        color: item.color,
+        x: Math.round(item.x * 10) / 10,
+        y: Math.round(item.y * 10) / 10
+      };
+    }
+    return serializeStroke(item);
+  }
+
+  function onHostData(entry, data) {
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'hello') {
+      if (entry.id || state.role !== 'host') return;
+      var id = typeof data.id === 'string' && data.id && data.id !== 'host' ? data.id.slice(0, 48) : makeId('g');
+      var duplicate = state.conns.some(function (c) { return c !== entry && c.id === id; });
+      if (duplicate) id = id + '-' + (++state.seq);
+      entry.id = id;
+      entry.color = pickGuestColor(normalizeColor(data.color));
+      entry.label = 'Amico ' + (++state.guestSeq);
+
+      if (typeof data.lesson === 'string' && isLessonId(data.lesson) && data.lesson !== state.lessonId) {
+        state.lessonId = data.lesson;
+        renderLessons();
+        requestDraw();
+      }
+
+      rawSend(entry.conn, { t: 'assign', color: entry.color, label: entry.label });
+      state.roster = hostPeople();
+      broadcastRoster();
+      send({ t: 'lesson', lesson: state.lessonId });
+      sendSnapshotTo(entry);
+      renderLegend();
+      updateStatus();
+      requestDraw();
+      return;
+    }
+
+    if (!entry.id) return;
+
+    if (data.t === 'color') {
+      var color = normalizeColor(data.color);
+      if (color) {
+        entry.color = color;
+        state.roster = hostPeople();
+        broadcastRoster();
         renderLegend();
         requestDraw();
+      }
+      return;
+    }
+
+    var relay = {};
+    for (var key in data) {
+      if (Object.prototype.hasOwnProperty.call(data, key)) relay[key] = data[key];
+    }
+    relay.from = entry.id;
+
+    state.conns.forEach(function (other) {
+      if (other !== entry && other.id && other.conn.open) rawSend(other.conn, relay);
+    });
+    applyRemote(relay);
+  }
+
+  function onGuestData(data) {
+    if (!data || typeof data !== 'object') return;
+    switch (data.t) {
+      case 'roster':
+        if (Array.isArray(data.people)) {
+          var seen = {};
+          state.roster = [];
+          data.people.forEach(function (p) {
+            if (!p || typeof p.id !== 'string' || seen[p.id]) return;
+            seen[p.id] = true;
+            state.roster.push({
+              id: p.id,
+              color: normalizeColor(p.color) || '#1f6feb',
+              label: typeof p.label === 'string' ? p.label : 'Amico'
+            });
+          });
+          var hasSelf = state.roster.some(function (p) { return p.id === state.selfId; });
+          if (!hasSelf) state.roster.push({ id: state.selfId, color: state.color, label: 'Tu' });
+          state.roster.forEach(function (p) {
+            if (p.id === state.selfId) p.color = state.color;
+          });
+          Object.keys(state.cursors).forEach(function (id) {
+            if (!seen[id]) delete state.cursors[id];
+          });
+          renderLegend();
+          updateStatus();
+          requestDraw();
+        }
         break;
-      case 'color':
-        if (typeof message.color === 'string') {
-          state.partnerColor = message.color;
+      case 'assign':
+        var assigned = normalizeColor(data.color);
+        if (assigned) {
+          state.color = assigned;
+          state.roster.forEach(function (p) {
+            if (p.id === state.selfId) p.color = assigned;
+          });
+          renderTools();
           renderLegend();
         }
         break;
+      case 'snapshot':
+        loadSnapshot(data);
+        break;
+      default:
+        applyRemote(data);
+        break;
+    }
+  }
+
+  function loadSnapshot(data) {
+    state.items = [];
+    if (Array.isArray(data.items)) {
+      data.items.forEach(function (raw) {
+        var item = parseItem(raw);
+        if (item) state.items.push(item);
+      });
+    }
+    if (typeof data.lesson === 'string') applyLesson(data.lesson, false);
+    recompose();
+    renderLessons();
+  }
+
+  function applyRemote(message) {
+    if (!message || typeof message !== 'object') return;
+    var from = typeof message.from === 'string' ? message.from : 'host';
+    switch (message.t) {
       case 'lesson':
         if (typeof message.lesson === 'string') applyLesson(message.lesson, false);
-        break;
-      case 'snapshot':
-        if (Array.isArray(message.strokes)) {
-          message.strokes.forEach(mergeStroke);
-          if (typeof message.lesson === 'string') applyLesson(message.lesson, false);
-          requestDraw();
-        }
         break;
       case 's':
         applySegment(message);
         break;
+      case 'e':
+        finishRemoteStroke(message.id);
+        break;
+      case 'item':
+        if (mergeItem(message.item)) recompose();
+        break;
       case 'undo':
-        removeStroke(message.id);
+        if (removeItem(message.id)) recompose();
         break;
       case 'clear':
-        state.strokes = [];
-        requestDraw();
+        if (state.items.length) {
+          state.items = [];
+          recompose();
+        }
         break;
       case 'cursor':
-        if (typeof message.x === 'number' && typeof message.y === 'number') {
-          state.partnerCursor = clampPoint(message.x, message.y);
+        if (from !== state.selfId && typeof message.x === 'number' && typeof message.y === 'number') {
+          state.cursors[from] = clampPoint(message.x, message.y);
           requestDraw();
         }
         break;
@@ -346,93 +634,125 @@
     }
   }
 
-  function clampPoint(x, y) {
-    return {
-      x: Math.min(Math.max(x, 1), LOGICAL_W - 1),
-      y: Math.min(Math.max(y, 1), LOGICAL_H - 1)
-    };
-  }
-
-  function makeStroke(raw) {
-    return {
-      id: raw.id,
-      color: typeof raw.color === 'string' ? raw.color : '#17130f',
-      size: typeof raw.size === 'number' ? raw.size : SIZES[1],
-      pts: [],
-      remote: true
-    };
-  }
-
-  function appendPairs(stroke, pairs) {
-    pairs.forEach(function (pair) {
-      if (!Array.isArray(pair) || pair.length < 2) return;
-      stroke.pts.push(clampPoint(Number(pair[0]) || 0, Number(pair[1]) || 0));
-    });
-  }
-
-  function mergeStroke(raw) {
-    if (!raw || !raw.id || !Array.isArray(raw.pts)) return null;
-    var existing = findStroke(raw.id);
-    if (existing) return existing;
-    var stroke = makeStroke(raw);
-    appendPairs(stroke, raw.pts);
-    if (!stroke.pts.length) return null;
-    state.strokes.push(stroke);
-    return stroke;
-  }
-
-  function applySegment(message) {
-    if (!message || !message.id || !Array.isArray(message.pts) || !message.pts.length) return;
-    var stroke = findStroke(message.id);
-    if (!stroke) {
-      stroke = makeStroke(message);
-      state.strokes.push(stroke);
+  function parseItem(raw) {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
+    var color = normalizeColor(raw.color) || '#17130f';
+    if (raw.kind === 'fill') {
+      var fx = Number(raw.x);
+      var fy = Number(raw.y);
+      if (!isFinite(fx) || !isFinite(fy)) return null;
+      return {
+        id: raw.id,
+        kind: 'fill',
+        color: color,
+        x: clampX(fx),
+        y: clampY(fy),
+        remote: true,
+        done: true,
+        mask: null
+      };
     }
-    appendPairs(stroke, message.pts);
-    requestDraw();
+    if (!Array.isArray(raw.pts)) return null;
+    var size = typeof raw.size === 'number' && raw.size > 0 ? raw.size : SIZES[1];
+    var item = {
+      id: raw.id,
+      kind: 'stroke',
+      color: color,
+      size: Math.min(size, 80),
+      pts: [],
+      remote: true,
+      done: true
+    };
+    appendPairs(item, raw.pts);
+    if (!item.pts.length) return null;
+    return item;
   }
 
-  function findStroke(id) {
-    for (var i = state.strokes.length - 1; i >= 0; i--) {
-      if (state.strokes[i].id === id) return state.strokes[i];
+  function findItem(id) {
+    for (var i = state.items.length - 1; i >= 0; i--) {
+      if (state.items[i].id === id) return state.items[i];
     }
     return null;
   }
 
-  function removeStroke(id) {
-    for (var i = state.strokes.length - 1; i >= 0; i--) {
-      if (state.strokes[i].id === id) {
-        state.strokes.splice(i, 1);
-        requestDraw();
-        return;
+  function mergeItem(raw) {
+    var parsed = parseItem(raw);
+    if (!parsed) return null;
+    if (findItem(parsed.id)) return null;
+    state.items.push(parsed);
+    return parsed;
+  }
+
+  function appendPairs(item, pairs) {
+    pairs.forEach(function (pair) {
+      if (!Array.isArray(pair) || pair.length < 2) return;
+      item.pts.push(clampPoint(Number(pair[0]) || 0, Number(pair[1]) || 0));
+    });
+  }
+
+  function applySegment(message) {
+    if (!message || !message.id || !Array.isArray(message.pts) || !message.pts.length) return;
+    var item = findItem(message.id);
+    if (!item) {
+      item = {
+        id: String(message.id),
+        kind: 'stroke',
+        color: normalizeColor(message.color) || '#17130f',
+        size: typeof message.size === 'number' && message.size > 0 ? Math.min(message.size, 80) : SIZES[1],
+        pts: [],
+        remote: true,
+        done: false
+      };
+      state.items.push(item);
+    }
+    if (item.kind !== 'stroke') return;
+    appendPairs(item, message.pts);
+    requestDraw();
+  }
+
+  function finishRemoteStroke(id) {
+    var item = findItem(id);
+    if (!item || item.done !== false) return;
+    item.done = true;
+    recompose();
+  }
+
+  function removeItem(id) {
+    for (var i = state.items.length - 1; i >= 0; i--) {
+      if (state.items[i].id === id) {
+        state.items.splice(i, 1);
+        return true;
       }
     }
+    return false;
   }
 
   function removeLastOwn() {
-    for (var i = state.strokes.length - 1; i >= 0; i--) {
-      if (!state.strokes[i].remote) {
-        var id = state.strokes[i].id;
-        state.strokes.splice(i, 1);
+    for (var i = state.items.length - 1; i >= 0; i--) {
+      if (!state.items[i].remote) {
+        var id = state.items[i].id;
+        state.items.splice(i, 1);
         send({ t: 'undo', id: id });
-        requestDraw();
+        recompose();
         return;
       }
     }
   }
 
   function clearAll() {
-    state.strokes = [];
+    state.items = [];
+    state.active = null;
+    state.preview = null;
     send({ t: 'clear' });
-    requestDraw();
+    recompose();
   }
 
-  function applyLesson(id, broadcast) {
+  function applyLesson(id, shouldBroadcast) {
     if (!isLessonId(id)) return;
     state.lessonId = id;
     renderLessons();
     requestDraw();
-    if (broadcast) send({ t: 'lesson', lesson: id });
+    if (shouldBroadcast) send({ t: 'lesson', lesson: id });
   }
 
   function flushPending() {
@@ -440,7 +760,13 @@
     if (!state.pending.length || !state.active) return;
     var batch = state.pending;
     state.pending = [];
-    send({ t: 's', id: state.active.id, color: state.active.color, size: state.active.size, pts: batch });
+    send({
+      t: 's',
+      id: state.active.id,
+      color: state.active.color,
+      size: state.active.size,
+      pts: batch
+    });
   }
 
   function queuePoints(points) {
@@ -451,11 +777,84 @@
   }
 
   function queueCursor(point) {
-    if (state.cursorTimer) return;
+    if (!state.code || state.cursorTimer) return;
     state.cursorTimer = window.setTimeout(function () {
       state.cursorTimer = 0;
-      send({ t: 'cursor', x: point.x, y: point.y });
+      send({ t: 'cursor', x: Math.round(point.x), y: Math.round(point.y) });
     }, CURSOR_MS);
+  }
+
+  /* ---------- riempimento (secchio) ---------- */
+
+  function floodFill(item) {
+    var W = LOGICAL_W;
+    var H = LOGICAL_H;
+    var px = Math.floor(item.x);
+    var py = Math.floor(item.y);
+    if (px < 0 || py < 0 || px >= W || py >= H) return null;
+
+    var img = paperCtx.getImageData(0, 0, W, H);
+    var data = img.data;
+    var seed = (py * W + px) * 4;
+    var tr = data[seed];
+    var tg = data[seed + 1];
+    var tb = data[seed + 2];
+    var fill = hexToRgb(item.color);
+    if (Math.abs(tr - fill.r) <= 4 && Math.abs(tg - fill.g) <= 4 && Math.abs(tb - fill.b) <= 4) {
+      return null;
+    }
+
+    var mask = new Uint8Array(W * H);
+    var stack = [px, py];
+    var tol = FILL_TOLERANCE;
+
+    function matches(x, y) {
+      var idx = y * W + x;
+      if (mask[idx]) return false;
+      var p = idx * 4;
+      return Math.abs(data[p] - tr) <= tol &&
+        Math.abs(data[p + 1] - tg) <= tol &&
+        Math.abs(data[p + 2] - tb) <= tol;
+    }
+
+    while (stack.length) {
+      var y = stack.pop();
+      var x = stack.pop();
+      if (!matches(x, y)) continue;
+
+      var xl = x;
+      while (xl > 0 && matches(xl - 1, y)) xl--;
+      var xr = x;
+      while (xr < W - 1 && matches(xr + 1, y)) xr++;
+
+      for (var i = xl; i <= xr; i++) {
+        var idx = y * W + i;
+        mask[idx] = 1;
+        var p = idx * 4;
+        data[p] = fill.r;
+        data[p + 1] = fill.g;
+        data[p + 2] = fill.b;
+        data[p + 3] = 255;
+      }
+
+      for (var ny = y - 1; ny <= y + 1; ny += 2) {
+        if (ny < 0 || ny >= H) continue;
+        var inSpan = false;
+        for (var nx = xl; nx <= xr; nx++) {
+          if (matches(nx, ny)) {
+            if (!inSpan) {
+              stack.push(nx, ny);
+              inSpan = true;
+            }
+          } else {
+            inSpan = false;
+          }
+        }
+      }
+    }
+
+    paperCtx.putImageData(img, 0, 0);
+    return mask;
   }
 
   /* ---------- disegno ---------- */
@@ -464,76 +863,143 @@
     if (!raf) raf = window.requestAnimationFrame(paint);
   }
 
+  function recompose() {
+    paperCtx.setTransform(1, 0, 0, 1, 0, 0);
+    paperCtx.globalAlpha = 1;
+    paperCtx.fillStyle = PAPER;
+    paperCtx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+    paperCtx.lineCap = 'round';
+    paperCtx.lineJoin = 'round';
+
+    for (var i = 0; i < state.items.length; i++) {
+      var item = state.items[i];
+      if (item.done === false) continue;
+      if (item.kind === 'fill') {
+        item.mask = floodFill(item);
+      } else {
+        drawStroke(paperCtx, item);
+        item.mask = null;
+      }
+    }
+    requestDraw();
+  }
+
+  function drawStroke(target, stroke) {
+    var pts = stroke.pts;
+    if (!pts || !pts.length) return;
+    target.strokeStyle = stroke.color;
+    target.fillStyle = stroke.color;
+    target.lineWidth = stroke.size;
+    if (pts.length === 1) {
+      target.beginPath();
+      target.arc(pts[0].x, pts[0].y, stroke.size / 2, 0, Math.PI * 2);
+      target.fill();
+      return;
+    }
+    target.beginPath();
+    target.moveTo(pts[0].x, pts[0].y);
+    for (var p = 1; p < pts.length; p++) {
+      target.lineTo(pts[p].x, pts[p].y);
+    }
+    target.stroke();
+  }
+
+  function drawPreview(target, preview) {
+    target.save();
+    target.globalAlpha = 0.8;
+    target.strokeStyle = state.color;
+    target.fillStyle = state.color;
+    target.lineWidth = state.size;
+    target.beginPath();
+    if (preview.kind === 'line') {
+      target.moveTo(preview.a.x, preview.a.y);
+      target.lineTo(preview.b.x, preview.b.y);
+    } else {
+      var x0 = Math.min(preview.a.x, preview.b.x);
+      var x1 = Math.max(preview.a.x, preview.b.x);
+      var y0 = Math.min(preview.a.y, preview.b.y);
+      var y1 = Math.max(preview.a.y, preview.b.y);
+      target.moveTo(x0, y1);
+      target.lineTo(x1, y1);
+      target.lineTo((x0 + x1) / 2, y0);
+      target.closePath();
+    }
+    target.stroke();
+    target.restore();
+  }
+
+  function rosterColor(id) {
+    for (var i = 0; i < state.roster.length; i++) {
+      if (state.roster[i].id === id) return state.roster[i].color;
+    }
+    return '#1f6feb';
+  }
+
   function paint() {
     raf = 0;
     if (!sx || !sy) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawScene(ctx, sx, sy, true);
-  }
+    ctx.setTransform(sx, 0, 0, sy, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
-  function drawScene(target, scaleX, scaleY, withCursor) {
+    ctx.drawImage(paperCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
+
     var lesson = lessonById(state.lessonId);
-    target.save();
-    target.setTransform(scaleX, 0, 0, scaleY, 0, 0);
-    target.lineCap = 'round';
-    target.lineJoin = 'round';
-
     if (lesson) {
-      target.strokeStyle = 'rgba(90, 130, 190, 0.5)';
-      target.lineWidth = 4;
-      target.stroke(new Path2D(lesson.d));
+      ctx.save();
+      ctx.setLineDash([16, 14]);
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(90, 130, 190, 0.42)';
+      ctx.stroke(new Path2D(lesson.d));
+      ctx.restore();
     }
 
-    for (var i = 0; i < state.strokes.length; i++) {
-      var stroke = state.strokes[i];
-      if (!stroke.pts.length) continue;
-      target.strokeStyle = stroke.color;
-      target.fillStyle = stroke.color;
-      target.lineWidth = stroke.size;
-      if (stroke.pts.length === 1) {
-        target.beginPath();
-        target.arc(stroke.pts[0].x, stroke.pts[0].y, stroke.size / 2, 0, Math.PI * 2);
-        target.fill();
-        continue;
-      }
-      target.beginPath();
-      target.moveTo(stroke.pts[0].x, stroke.pts[0].y);
-      for (var p = 1; p < stroke.pts.length; p++) {
-        target.lineTo(stroke.pts[p].x, stroke.pts[p].y);
-      }
-      target.stroke();
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].done === false) drawStroke(ctx, state.items[i]);
     }
 
-    if (withCursor && state.partnerCursor && state.connected) {
-      var c = state.partnerCursor;
-      target.beginPath();
-      target.arc(c.x, c.y, 9, 0, Math.PI * 2);
-      target.fillStyle = state.partnerColor || '#1f6feb';
-      target.fill();
-      target.lineWidth = 3;
-      target.strokeStyle = 'rgba(255, 253, 249, 0.95)';
-      target.stroke();
-    }
+    if (state.preview) drawPreview(ctx, state.preview);
 
-    target.restore();
+    if (state.code) {
+      Object.keys(state.cursors).forEach(function (id) {
+        var c = state.cursors[id];
+        if (!c || id === state.selfId) return;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = rosterColor(id);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 253, 249, 0.95)';
+        ctx.stroke();
+      });
+    }
   }
 
   function renderToImage() {
-    var scale = 2;
     var out = document.createElement('canvas');
-    out.width = LOGICAL_W * scale;
-    out.height = LOGICAL_H * scale;
+    out.width = 2000;
+    out.height = Math.round(2000 * LOGICAL_H / LOGICAL_W);
     var octx = out.getContext('2d');
-    octx.fillStyle = '#fffdf9';
+    octx.fillStyle = PAPER;
     octx.fillRect(0, 0, out.width, out.height);
-    drawScene(octx, scale, scale, false);
+    octx.imageSmoothingEnabled = true;
+    octx.drawImage(paperCanvas, 0, 0, out.width, out.height);
+    var scaleX = out.width / LOGICAL_W;
+    var scaleY = out.height / LOGICAL_H;
+    octx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    octx.lineCap = 'round';
+    octx.lineJoin = 'round';
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].done === false) drawStroke(octx, state.items[i]);
+    }
     return out;
   }
 
   function downloadDrawing() {
     var image = renderToImage();
-    var name = 'matita-' + (state.code || 'duo') + '.png';
+    var name = 'matita-' + (state.code || 'tela') + '.png';
     var save = function (href, revoke) {
       var a = document.createElement('a');
       a.href = href;
@@ -597,6 +1063,121 @@
     requestDraw();
   }
 
+  /* ---------- gomma ---------- */
+
+  function eraserRadius() {
+    return state.size * 2 + 6;
+  }
+
+  function distToSegment(px, py, a, b) {
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    var lenSq = dx * dx + dy * dy;
+    if (!lenSq) return Math.hypot(px - a.x, py - a.y);
+    var t = ((px - a.x) * dx + (py - a.y) * dy) / lenSq;
+    t = Math.min(Math.max(t, 0), 1);
+    return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+  }
+
+  function hitItem(item, p, radius) {
+    if (item.kind === 'fill') {
+      if (!item.mask) return false;
+      var offsets = [[0, 0]];
+      for (var k = 0; k < 8; k++) {
+        var ang = k * Math.PI / 4;
+        offsets.push([Math.cos(ang) * radius * 0.65, Math.sin(ang) * radius * 0.65]);
+      }
+      for (var o = 0; o < offsets.length; o++) {
+        var fx = Math.floor(p.x + offsets[o][0]);
+        var fy = Math.floor(p.y + offsets[o][1]);
+        if (fx < 0 || fy < 0 || fx >= LOGICAL_W || fy >= LOGICAL_H) continue;
+        if (item.mask[fy * LOGICAL_W + fx]) return true;
+      }
+      return false;
+    }
+    var pts = item.pts;
+    var limit = radius + item.size / 2;
+    if (!pts || !pts.length) return false;
+    if (pts.length === 1) return Math.hypot(p.x - pts[0].x, p.y - pts[0].y) <= limit;
+    for (var i = 1; i < pts.length; i++) {
+      if (distToSegment(p.x, p.y, pts[i - 1], pts[i]) <= limit) return true;
+    }
+    return false;
+  }
+
+  function eraseAt(point) {
+    var radius = eraserRadius();
+    var removed = [];
+    for (var i = state.items.length - 1; i >= 0; i--) {
+      var item = state.items[i];
+      if (item === state.active) continue;
+      if (hitItem(item, point, radius)) {
+        state.items.splice(i, 1);
+        removed.push(item.id);
+      }
+    }
+    if (!removed.length) return;
+    recompose();
+    removed.forEach(function (id) { send({ t: 'undo', id: id }); });
+  }
+
+  /* ---------- forme ---------- */
+
+  function shapePoints(preview) {
+    var a = preview.a;
+    var b = preview.b;
+    if (preview.kind === 'line') {
+      return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+    }
+    var x0 = Math.min(a.x, b.x);
+    var x1 = Math.max(a.x, b.x);
+    var y0 = Math.min(a.y, b.y);
+    var y1 = Math.max(a.y, b.y);
+    var top = { x: (x0 + x1) / 2, y: y0 };
+    var right = { x: x1, y: y1 };
+    var left = { x: x0, y: y1 };
+    return [left, right, top, left];
+  }
+
+  function commitShape(preview) {
+    var a = preview.a;
+    var b = preview.b;
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 6) return;
+    var item = {
+      id: makeId('shape'),
+      kind: 'stroke',
+      color: state.color,
+      size: state.size,
+      pts: shapePoints(preview),
+      remote: false,
+      done: true
+    };
+    state.items.push(item);
+    recompose();
+    send({ t: 'item', item: serializeItem(item) });
+  }
+
+  function useBucket(point) {
+    var item = {
+      id: makeId('fill'),
+      kind: 'fill',
+      color: state.color,
+      x: point.x,
+      y: point.y,
+      remote: false,
+      done: true,
+      mask: null
+    };
+    state.items.push(item);
+    recompose();
+    if (!item.mask) {
+      removeItem(item.id);
+      requestDraw();
+      return;
+    }
+    send({ t: 'item', item: serializeItem(item) });
+  }
+
   /* ---------- input ---------- */
 
   function pointFromEvent(event) {
@@ -614,47 +1195,111 @@
       setStatus('idle', 'Crea una stanza o entra con un codice per disegnare.');
       return;
     }
+    var point = pointFromEvent(event);
+
+    if (state.tool === 'bucket') {
+      useBucket(point);
+      return;
+    }
+
     if (canvas.setPointerCapture) {
       try { canvas.setPointerCapture(event.pointerId); } catch (err) { /* ignora */ }
     }
-    var point = pointFromEvent(event);
-    var stroke = {
-      id: state.role + '-' + (++state.seq) + '-' + Date.now().toString(36),
+
+    if (state.tool === 'eraser') {
+      state.drawing = true;
+      state.erasing = true;
+      state.lastErase = point;
+      eraseAt(point);
+      return;
+    }
+
+    if (state.tool === 'line' || state.tool === 'triangle') {
+      state.drawing = true;
+      state.erasing = false;
+      state.preview = { kind: state.tool, a: point, b: point };
+      requestDraw();
+      return;
+    }
+
+    var item = {
+      id: makeId('s'),
+      kind: 'stroke',
       color: state.color,
       size: state.size,
       pts: [point],
-      remote: false
+      remote: false,
+      done: false
     };
-    state.strokes.push(stroke);
-    state.active = stroke;
+    state.items.push(item);
+    state.active = item;
     state.drawing = true;
+    state.erasing = false;
     state.pending = [];
     queuePoints([point]);
     requestDraw();
   });
 
   canvas.addEventListener('pointermove', function (event) {
-    if (!state.drawing || !state.active) return;
     var point = pointFromEvent(event);
-    var pts = state.active.pts;
-    var last = pts[pts.length - 1];
-    if (Math.hypot(point.x - last.x, point.y - last.y) < 2) return;
-    pts.push(point);
-    queuePoints([point]);
-    queueCursor(point);
-    requestDraw();
+    if (state.code) queueCursor(point);
+    if (!state.drawing) return;
+
+    if (state.tool === 'eraser') {
+      if (!state.lastErase || Math.hypot(point.x - state.lastErase.x, point.y - state.lastErase.y) >= 4) {
+        state.lastErase = point;
+        eraseAt(point);
+      }
+      return;
+    }
+
+    if (state.tool === 'pen' && state.active) {
+      var pts = state.active.pts;
+      var last = pts[pts.length - 1];
+      if (Math.hypot(point.x - last.x, point.y - last.y) < 2) return;
+      pts.push(point);
+      queuePoints([point]);
+      requestDraw();
+      return;
+    }
+
+    if (state.preview) {
+      state.preview.b = point;
+      requestDraw();
+    }
   });
 
   function endStroke(event) {
     if (!state.drawing) return;
     state.drawing = false;
-    flushPending();
-    state.active = null;
-    state.pending = [];
+
     if (event && canvas.releasePointerCapture) {
       try { canvas.releasePointerCapture(event.pointerId); } catch (err) { /* ignora */ }
     }
-    requestDraw();
+
+    if (state.erasing || state.tool === 'eraser') {
+      state.erasing = false;
+      state.lastErase = null;
+      return;
+    }
+
+    if (state.tool === 'pen' && state.active) {
+      flushPending();
+      var active = state.active;
+      state.pending = [];
+      state.active = null;
+      active.done = true;
+      recompose();
+      send({ t: 'e', id: active.id });
+      return;
+    }
+
+    if (state.preview) {
+      var preview = state.preview;
+      state.preview = null;
+      commitShape(preview);
+      requestDraw();
+    }
   }
 
   canvas.addEventListener('pointerup', endStroke);
@@ -665,42 +1310,69 @@
 
   /* ---------- interfaccia ---------- */
 
-  function renderTools() {
-    colorPicker.innerHTML = '';
-    COLORS.forEach(function (color) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'swatch';
-      btn.style.background = color;
-      btn.setAttribute('aria-label', 'Colore ' + color);
-      btn.setAttribute('aria-pressed', String(color === state.color));
-      btn.addEventListener('click', function () {
-        state.color = color;
-        renderTools();
-        renderLegend();
-        send({ t: 'color', color: color });
+  function pickColor(value) {
+    var color = normalizeColor(value);
+    if (!color) return;
+    state.color = color;
+    if (state.role === 'host') {
+      state.roster = hostPeople();
+      broadcastRoster();
+      renderLegend();
+      requestDraw();
+    } else if (state.role === 'guest') {
+      state.roster.forEach(function (p) {
+        if (p.id === state.selfId) p.color = color;
       });
-      colorPicker.appendChild(btn);
-    });
+      send({ t: 'color', color: color });
+      renderLegend();
+    }
+    renderTools();
+  }
 
-    sizePicker.innerHTML = '';
-    SIZES.forEach(function (size) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'size-btn';
-      btn.setAttribute('aria-label', 'Spessore ' + size + ' pixel');
-      btn.setAttribute('aria-pressed', String(size === state.size));
-      var dot = document.createElement('span');
-      dot.className = 'size-dot';
-      dot.style.width = Math.max(6, size) + 'px';
-      dot.style.height = Math.max(6, size) + 'px';
-      btn.appendChild(dot);
-      btn.addEventListener('click', function () {
-        state.size = size;
-        renderTools();
+  function renderTools() {
+    for (var t = 0; t < toolButtons.length; t++) {
+      toolButtons[t].setAttribute('aria-pressed', String(toolButtons[t].dataset.tool === state.tool));
+    }
+    canvas.dataset.tool = state.tool;
+
+    if (colorPicker) {
+      colorPicker.innerHTML = '';
+      COLORS.forEach(function (color) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'swatch';
+        btn.style.background = color;
+        btn.setAttribute('aria-label', 'Colore ' + color);
+        btn.setAttribute('aria-pressed', String(color === state.color));
+        btn.addEventListener('click', function () { pickColor(color); });
+        colorPicker.appendChild(btn);
       });
-      sizePicker.appendChild(btn);
-    });
+    }
+
+    if (colorCustom) {
+      if (normalizeColor(state.color)) colorCustom.value = state.color;
+    }
+
+    if (sizePicker) {
+      sizePicker.innerHTML = '';
+      SIZES.forEach(function (size) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'size-btn';
+        btn.setAttribute('aria-label', 'Spessore ' + size + ' pixel');
+        btn.setAttribute('aria-pressed', String(size === state.size));
+        var dot = document.createElement('span');
+        dot.className = 'size-dot';
+        dot.style.width = Math.max(6, size) + 'px';
+        dot.style.height = Math.max(6, size) + 'px';
+        btn.appendChild(dot);
+        btn.addEventListener('click', function () {
+          state.size = size;
+          renderTools();
+        });
+        sizePicker.appendChild(btn);
+      });
+    }
   }
 
   function renderLessons() {
@@ -720,12 +1392,20 @@
   function renderLegend() {
     if (!legend) return;
     legend.innerHTML = '';
-    legend.appendChild(legendItem('Tu', state.color, true));
-    legend.appendChild(legendItem(
-      state.connected ? 'Compagno' : 'Compagno (in attesa)',
-      state.partnerColor || '#c9bfb1',
-      false
-    ));
+    var people = state.roster.length
+      ? state.roster
+      : [{ id: state.selfId || 'me', color: state.color, label: 'Tu' }];
+    people.forEach(function (p) {
+      var mine = p.id === state.selfId;
+      legend.appendChild(legendItem(mine ? 'Tu' : p.label, mine ? state.color : p.color, mine));
+    });
+    if (state.code && people.length < 2) {
+      legend.appendChild(legendItem(
+        state.role === 'host' ? 'Amici (in attesa)' : 'Altri (in attesa)',
+        '#c9bfb1',
+        false
+      ));
+    }
   }
 
   function legendItem(label, color, mine) {
@@ -742,6 +1422,21 @@
 
   function hideHint() {
     duoHint.hidden = true;
+  }
+
+  for (var tb = 0; tb < toolButtons.length; tb++) {
+    toolButtons[tb].addEventListener('click', function () {
+      var next = this.dataset.tool;
+      if (!next) return;
+      state.tool = next;
+      state.preview = null;
+      renderTools();
+      requestDraw();
+    });
+  }
+
+  if (colorCustom) {
+    colorCustom.addEventListener('input', function () { pickColor(colorCustom.value); });
   }
 
   btnCreate.addEventListener('click', createRoom);
@@ -779,8 +1474,10 @@
   btnLeave.addEventListener('click', function () {
     teardown();
     state.role = null;
+    state.selfId = null;
     state.code = null;
-    state.strokes = [];
+    state.items = [];
+    state.roster = [];
     rememberCode(null);
     setRoomVisible(false);
     setStatus('idle', 'Sei uscito dalla stanza. Creane una nuova o entra con un codice.');
@@ -788,7 +1485,7 @@
     roomCodeInput.value = '';
     renderLegend();
     renderTools();
-    requestDraw();
+    recompose();
   });
 
   btnUndo.addEventListener('click', function () {
@@ -822,16 +1519,22 @@
     status: function () { return statusEl.dataset.state; },
     code: function () { return state.code; },
     connected: function () { return state.connected; },
-    strokeCount: function () { return state.strokes.length; },
-    lesson: function () { return state.lessonId; }
+    strokeCount: function () { return state.items.length; },
+    lesson: function () { return state.lessonId; },
+    tool: function () { return state.tool; },
+    color: function () { return state.color; },
+    people: function () { return state.roster.slice(); },
+    itemKinds: function () {
+      return state.items.map(function (it) { return it.kind; });
+    }
   };
-
 
   /* ---------- avvio ---------- */
 
   renderTools();
   renderLessons();
   renderLegend();
+  recompose();
   resize();
 
   var params = new URLSearchParams(window.location.search);
