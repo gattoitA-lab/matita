@@ -2,8 +2,9 @@
    Una sola tela condivisa con la traccia da seguire: più amici disegnano
    insieme in tempo reale (WebRTC). Chi crea la stanza fa da centro: gli
    altri si collegano a lui e lui inoltra i messaggi a tutti.
-   Strumenti: matita, gomma, secchio (riempimento), linea, triangolo e
-   colori infiniti. Tutto viene sincronizzato tra i partecipanti. */
+   Strumenti: matita, gomma, secchio (riempimento), linea, triangolo,
+   testo, foto/GIF da spostare e ingrandire, colori infiniti.
+   Tutto viene sincronizzato tra i partecipanti. */
 (function () {
   'use strict';
 
@@ -18,6 +19,9 @@
   var MAX_GUESTS = 9;
   var PAPER = '#fffdf9';
   var FILL_TOLERANCE = 42;
+  var HANDLE_R = 18;
+  var HANDLE_HIT = 34;
+  var MIN_IMAGE_SIDE = 24;
 
   var canvas = document.getElementById('duo-board');
   var ctx = canvas ? canvas.getContext('2d') : null;
@@ -128,6 +132,8 @@
     cursorTimer: 0,
     color: COLORS[1],
     tool: 'pen',
+    selected: null,
+    drag: null,
     size: SIZES[1],
     lessonId: 'pesce',
     seq: 0,
@@ -193,6 +199,8 @@
     state.active = null;
     state.preview = null;
     state.lastErase = null;
+    state.drag = null;
+    state.selected = null;
     state.cursors = {};
     if (state.peer) {
       try { state.peer.destroy(); } catch (err) { /* ignora */ }
@@ -638,12 +646,16 @@
       case 'item':
         if (mergeItem(message.item)) recompose();
         break;
+      case 'move':
+        if (applyRemoteMove(message)) recompose();
+        break;
       case 'undo':
         if (removeItem(message.id)) recompose();
         break;
       case 'clear':
         if (state.items.length) {
           state.items = [];
+          state.selected = null;
           recompose();
         }
         break;
@@ -795,6 +807,8 @@
   }
 
   function removeItem(id) {
+    if (state.selected === id) state.selected = null;
+    if (state.drag && state.drag.id === id) state.drag = null;
     for (var i = state.items.length - 1; i >= 0; i--) {
       if (state.items[i].id === id) {
         state.items.splice(i, 1);
@@ -820,6 +834,8 @@
     state.items = [];
     state.active = null;
     state.preview = null;
+    state.selected = null;
+    state.drag = null;
     send({ t: 'clear' });
     recompose();
   }
@@ -954,7 +970,7 @@
       if (item.kind === 'fill') {
         item.mask = floodFill(item);
       } else if (item.kind === 'image') {
-        if (!item.gif && item.loaded && item.img) {
+        if (!(state.drag && state.drag.id === item.id) && !item.gif && item.loaded && item.img) {
           paperCtx.drawImage(item.img, item.x, item.y, item.w, item.h);
         }
         item.mask = null;
@@ -1055,7 +1071,8 @@
 
     for (var gi = 0; gi < state.items.length; gi++) {
       var gitem = state.items[gi];
-      if (gitem.kind === 'image' && gitem.gif && gitem.loaded && gitem.img) {
+      if (gitem.kind === 'image' && gitem.loaded && gitem.img &&
+          (gitem.gif || (state.drag && state.drag.id === gitem.id))) {
         ctx.drawImage(gitem.img, gitem.x, gitem.y, gitem.w, gitem.h);
       }
     }
@@ -1089,6 +1106,8 @@
         ctx.stroke();
       });
     }
+
+    drawSelection();
   }
 
   function renderToImage() {
@@ -1240,6 +1259,7 @@
       }
     }
     if (!removed.length) return;
+    if (state.selected && !findItem(state.selected)) state.selected = null;
     recompose();
     removed.forEach(function (id) { send({ t: 'undo', id: id }); });
   }
@@ -1375,12 +1395,155 @@
       };
       prepareImage(item);
       state.items.push(item);
+      state.selected = item.id;
+      state.tool = 'move';
+      renderTools();
       recompose();
       send({ t: 'item', item: serializeItem(item) });
       ensureAnim();
-      showNotice(isGif ? 'GIF aggiunta alla tela' : 'Foto aggiunta alla tela');
+      showNotice(isGif ? 'GIF aggiunta: trascinala per spostarla, tira l\'angolo per ingrandirla'
+        : 'Foto aggiunta: trascinala per spostarla, tira l\'angolo per ingrandirla');
     };
     probe.src = src;
+  }
+
+  /* ---------- spostare e ingrandire foto e GIF ---------- */
+
+  function selectedImage() {
+    if (!state.selected) return null;
+    var item = findItem(state.selected);
+    if (!item || item.kind !== 'image') return null;
+    return item;
+  }
+
+  function imageAt(point) {
+    for (var i = state.items.length - 1; i >= 0; i--) {
+      var item = state.items[i];
+      if (item.kind !== 'image') continue;
+      if (point.x >= item.x && point.x <= item.x + item.w &&
+          point.y >= item.y && point.y <= item.y + item.h) return item;
+    }
+    return null;
+  }
+
+  function nearResizeHandle(item, point) {
+    return Math.hypot(point.x - (item.x + item.w), point.y - (item.y + item.h)) <= HANDLE_HIT;
+  }
+
+  function clampImageRect(x, y, w, h) {
+    w = Math.min(Math.max(w, MIN_IMAGE_SIDE), LOGICAL_W);
+    h = Math.min(Math.max(h, MIN_IMAGE_SIDE), LOGICAL_H);
+    x = Math.min(Math.max(x, 0), LOGICAL_W - w);
+    y = Math.min(Math.max(y, 0), LOGICAL_H - h);
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+  }
+
+  function applyRemoteMove(message) {
+    var item = findItem(message.id);
+    if (!item || item.kind !== 'image') return false;
+    var x = Number(message.x);
+    var y = Number(message.y);
+    var w = Number(message.w);
+    var h = Number(message.h);
+    if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h)) return false;
+    if (state.drag && state.drag.id === item.id) return false;
+    var rect = clampImageRect(x, y, w, h);
+    item.x = rect.x;
+    item.y = rect.y;
+    item.w = rect.w;
+    item.h = rect.h;
+    return true;
+  }
+
+  function sendImageRect(item) {
+    send({
+      t: 'move',
+      id: item.id,
+      x: Math.round(item.x),
+      y: Math.round(item.y),
+      w: Math.round(item.w),
+      h: Math.round(item.h)
+    });
+  }
+
+  function startImageDrag(item, mode, point) {
+    state.drag = {
+      id: item.id,
+      mode: mode,
+      start: point,
+      orig: { x: item.x, y: item.y, w: item.w, h: item.h },
+      aspect: item.w / item.h,
+      moved: false
+    };
+    state.drawing = true;
+    state.erasing = false;
+    state.active = null;
+    state.preview = null;
+  }
+
+  function moveImageDrag(point) {
+    var drag = state.drag;
+    if (!drag) return;
+    var item = findItem(drag.id);
+    if (!item || item.kind !== 'image') {
+      state.drag = null;
+      state.drawing = false;
+      return;
+    }
+    var dx = point.x - drag.start.x;
+    var dy = point.y - drag.start.y;
+    if (drag.mode === 'move') {
+      var mx = Math.min(Math.max(drag.orig.x + dx, 0), LOGICAL_W - item.w);
+      var my = Math.min(Math.max(drag.orig.y + dy, 0), LOGICAL_H - item.h);
+      item.x = Math.round(mx);
+      item.y = Math.round(my);
+    } else {
+      var w = Math.max(MIN_IMAGE_SIDE, drag.orig.w + dx);
+      var h = w / drag.aspect;
+      if (h < MIN_IMAGE_SIDE) {
+        h = MIN_IMAGE_SIDE;
+        w = h * drag.aspect;
+      }
+      var maxW = LOGICAL_W - drag.orig.x;
+      var maxH = LOGICAL_H - drag.orig.y;
+      if (w > maxW) {
+        w = maxW;
+        h = w / drag.aspect;
+      }
+      if (h > maxH) {
+        h = maxH;
+        w = h * drag.aspect;
+      }
+      w = Math.max(MIN_IMAGE_SIDE, w);
+      h = Math.max(MIN_IMAGE_SIDE, h);
+      item.x = drag.orig.x;
+      item.y = drag.orig.y;
+      item.w = Math.round(w);
+      item.h = Math.round(h);
+    }
+    drag.moved = true;
+    sendImageRect(item);
+    requestDraw();
+  }
+
+  function drawSelection() {
+    if (state.tool !== 'move') return;
+    var item = selectedImage();
+    if (!item) return;
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1f6feb';
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(item.x, item.y, item.w, item.h);
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(item.x + item.w, item.y + item.h, HANDLE_R, 0, Math.PI * 2);
+    ctx.fillStyle = '#1f6feb';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#fffdf9';
+    ctx.stroke();
+    ctx.restore();
   }
 
   function importImageFile(file) {
@@ -1507,6 +1670,19 @@
       try { canvas.setPointerCapture(event.pointerId); } catch (err) { /* ignora */ }
     }
 
+    if (state.tool === 'move') {
+      var selected = selectedImage();
+      if (selected && nearResizeHandle(selected, point)) {
+        startImageDrag(selected, 'resize', point);
+      } else {
+        var target = imageAt(point);
+        state.selected = target ? target.id : null;
+        if (target) startImageDrag(target, 'move', point);
+      }
+      requestDraw();
+      return;
+    }
+
     if (state.tool === 'eraser') {
       state.drawing = true;
       state.erasing = true;
@@ -1541,10 +1717,25 @@
     requestDraw();
   });
 
+  function updateMoveCursor(point) {
+    var selected = selectedImage();
+    var next = 'move';
+    if (selected && nearResizeHandle(selected, point)) next = 'nwse-resize';
+    else if (imageAt(point)) next = 'grab';
+    if (canvas.style.cursor !== next) canvas.style.cursor = next;
+  }
+
   canvas.addEventListener('pointermove', function (event) {
     var point = pointFromEvent(event);
     if (state.code) queueCursor(point);
-    if (!state.drawing) return;
+    if (state.drag) {
+      moveImageDrag(point);
+      return;
+    }
+    if (!state.drawing) {
+      if (state.tool === 'move') updateMoveCursor(point);
+      return;
+    }
 
     if (state.tool === 'eraser') {
       if (!state.lastErase || Math.hypot(point.x - state.lastErase.x, point.y - state.lastErase.y) >= 4) {
@@ -1576,6 +1767,18 @@
 
     if (event && canvas.releasePointerCapture) {
       try { canvas.releasePointerCapture(event.pointerId); } catch (err) { /* ignora */ }
+    }
+
+    if (state.drag) {
+      var drag = state.drag;
+      state.drag = null;
+      var dragged = findItem(drag.id);
+      if (dragged) {
+        if (drag.moved) sendImageRect(dragged);
+        recompose();
+      }
+      requestDraw();
+      return;
     }
 
     if (state.erasing || state.tool === 'eraser') {
@@ -1635,6 +1838,7 @@
       toolButtons[t].setAttribute('aria-pressed', String(toolButtons[t].dataset.tool === state.tool));
     }
     canvas.dataset.tool = state.tool;
+    canvas.style.cursor = '';
 
     if (colorPicker) {
       colorPicker.innerHTML = '';
@@ -1731,6 +1935,8 @@
       if (!next) return;
       state.tool = next;
       state.preview = null;
+      state.drag = null;
+      state.drawing = false;
       renderTools();
       requestDraw();
     });
@@ -1842,7 +2048,13 @@
     people: function () { return state.roster.slice(); },
     itemKinds: function () {
       return state.items.map(function (it) { return it.kind; });
-    }
+    },
+    itemRects: function () {
+      return state.items.map(function (it) {
+        return { id: it.id, kind: it.kind, x: it.x, y: it.y, w: it.w, h: it.h };
+      });
+    },
+    selected: function () { return state.selected; }
   };
 
   /* ---------- avvio ---------- */

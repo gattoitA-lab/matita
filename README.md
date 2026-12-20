@@ -29,7 +29,10 @@ Strumenti della tela (tela 1400×1000, più grande e a tutto schermo con **Scher
   spessore attivi; la gomma cancella anche le scritte.
 - **Foto o GIF**: importa un'immagine dal dispositivo (JPG, PNG, WebP o GIF fino a 2,5 MB). Le foto
   vengono ridotte a 800 px per lato e sincronizzate con gli altri; le GIF si animano sulla tela.
-  La gomma cancella anche le immagini.
+  Appena importata l'immagine è selezionata: trascinala per spostarla e tira il cerchietto in
+  basso a destra per ingrandirla o rimpicciolirla (le proporzioni restano uguali e l'immagine
+  resta dentro la tela). Con **Sposta** puoi riprendere in qualsiasi momento una foto o GIF.
+  Posizione e dimensione viaggiano in tempo reale a tutti. La gomma cancella anche le immagini.
 - **Colori infiniti**: palette di 8 colori più il riquadro arcobaleno per qualsiasi colore.
 - **Tela vuota** tra i disegni: nessuna traccia, si disegna quello che si vuole.
 - **Scarica disegno** salva un PNG 2000×1429 con tutto ciò che avete fatto insieme.

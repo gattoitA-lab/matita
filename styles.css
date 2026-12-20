@@ -984,6 +984,7 @@ body.relax #btn-score { opacity: 0.45; }
 
 #duo-board[data-tool="eraser"] { cursor: cell; }
 #duo-board[data-tool="text"] { cursor: text; }
+#duo-board[data-tool="move"] { cursor: move; }
 #duo-board[data-tool="bucket"] { cursor: copy; }
 #duo-board[data-tool="line"],
 #duo-board[data-tool="triangle"] { cursor: crosshair; }
